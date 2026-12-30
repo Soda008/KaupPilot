@@ -17,8 +17,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 BACKEND = ROOT / 'backend'
-VENV_PYTHON = Path(os.environ.get(
-    'KAUPPILOT_PYTHON', r'C:\Users\Soda0\venvs\kauppilot\Scripts\python.exe'))
+# Which Python runs Django: KAUPPILOT_PYTHON if set, otherwise the Python
+# running this script (in a codespace, packages are installed into it).
+VENV_PYTHON = Path(os.environ.get('KAUPPILOT_PYTHON', sys.executable))
 HOST, PORT = '127.0.0.1', 8000
 HEALTH_URL = f'http://{HOST}:{PORT}/api/health/'
 
@@ -43,11 +44,13 @@ def wait_for_server(timeout=30):
 
 def main():
     if not VENV_PYTHON.exists():
-        fail(f'Python venv not found at {VENV_PYTHON}. '
-             'Create it with: uv venv C:\\Users\\Soda0\\venvs\\kauppilot '
-             'then: uv pip install --python <venv python> -r backend\\requirements.txt')
+        fail(f'Python not found at {VENV_PYTHON}.')
+    try:
+        subprocess.run([str(VENV_PYTHON), '-c', 'import django'], check=True)
+    except subprocess.CalledProcessError:
+        fail('Django is not installed. Run: pip install -r backend/requirements.txt')
     if not (BACKEND / '.env').exists():
-        fail('backend\\.env is missing. Copy backend\\.env.example to backend\\.env and fill it in.')
+        fail('backend/.env is missing. Copy backend/.env.example to backend/.env and fill it in.')
 
     manage = [str(VENV_PYTHON), 'manage.py']
 
