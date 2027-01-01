@@ -1,22 +1,24 @@
 """
 KaupPilot development launcher.
 
-Starts the Django API on this PC for testing and development, then opens it
-in the browser. The live app runs on Render instead (see render.yaml).
+Starts the Django API and the Expo app for testing and development, then
+opens the app in the browser. The live API runs on Render (see render.yaml).
+Press w in the terminal to reopen the web app.
 
 Usage:  python LaunchBase.py
 """
 
 import os
+import shutil
 import subprocess
 import sys
 import time
 import urllib.request
-import webbrowser
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 BACKEND = ROOT / 'backend'
+FRONTEND = ROOT / 'frontend'
 # Which Python runs Django: KAUPPILOT_PYTHON if set, otherwise the Python
 # running this script (in a codespace, packages are installed into it).
 VENV_PYTHON = Path(os.environ.get('KAUPPILOT_PYTHON', sys.executable))
@@ -52,6 +54,12 @@ def main():
     if not (BACKEND / '.env').exists():
         fail('backend/.env is missing. Copy backend/.env.example to backend/.env and fill it in.')
 
+    npx = shutil.which('npx')
+    if not npx:
+        fail('Node.js is not installed (npx not found).')
+    if not (FRONTEND / 'node_modules').exists():
+        fail('Frontend packages are missing. Run: npm ci  (inside the frontend folder)')
+
     manage = [str(VENV_PYTHON), 'manage.py']
 
     print('[LaunchBase] Applying database migrations...')
@@ -62,13 +70,13 @@ def main():
     server = subprocess.Popen([*manage, 'runserver', f'{HOST}:{PORT}'], cwd=BACKEND)
 
     try:
-        if wait_for_server():
-            print('[LaunchBase] API is up. Opening browser. Press Ctrl+C to stop.')
-            webbrowser.open(HEALTH_URL)
-        else:
-            print('[LaunchBase] Server did not answer the health check in time.')
-        server.wait()
+        if not wait_for_server():
+            fail('The API did not answer the health check in time (see output above).')
+        print('[LaunchBase] API is up. Starting the app. Press Ctrl+C to stop both.')
+        subprocess.run([npx, 'expo', 'start', '--web'], cwd=FRONTEND)
     except KeyboardInterrupt:
+        pass
+    finally:
         print('\n[LaunchBase] Stopping...')
         server.terminate()
         server.wait()

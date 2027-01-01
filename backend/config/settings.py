@@ -7,9 +7,11 @@ set in the service's Environment tab.
 """
 
 import os
+from datetime import timedelta
 from pathlib import Path
 
 import dj_database_url
+from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -44,6 +46,8 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
     'rest_framework',
+    'knox',
+    'anymail',
     'corsheaders',
     'core',
 ]
@@ -87,11 +91,56 @@ DATABASES = {
         conn_max_age=600,
     )
 }
+if not DEBUG:
+    if 'postgresql' not in DATABASES['default']['ENGINE']:
+        # Render's disk is wiped on every deploy, so SQLite would lose all data.
+        raise ImproperlyConfigured('Set DATABASE_URL to the Supabase Postgres URL.')
+    options = DATABASES['default'].setdefault('OPTIONS', {})
+    if options.get('sslmode') not in ('verify-ca', 'verify-full'):
+        options['sslmode'] = 'require'  # never talk to the database unencrypted
 
+
+AUTH_USER_MODEL = 'core.User'
+
+REST_FRAMEWORK = {
+    'DEFAULT_AUTHENTICATION_CLASSES': ['knox.auth.TokenAuthentication'],
+    'DEFAULT_PERMISSION_CLASSES': ['rest_framework.permissions.IsAuthenticated'],
+    'DEFAULT_RENDERER_CLASSES': ['rest_framework.renderers.JSONRenderer'],
+    # auth: per network address. account: per email address, for each endpoint.
+    'DEFAULT_THROTTLE_RATES': {'auth': '20/min', 'account': '30/hour'},
+    'COERCE_DECIMAL_TO_STRING': False,
+}
+
+# Sign-in tokens are stored hashed. They last 30 days from the last day of use.
+REST_KNOX = {
+    'TOKEN_TTL': timedelta(days=30),
+    'AUTO_REFRESH': True,
+    'MIN_REFRESH_INTERVAL': 24 * 60 * 60,
+}
+
+# Email goes through Brevo's web API, because Render's free plan blocks SMTP.
+# In development, emails are printed in the terminal instead.
+DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL', 'KaupPilot <dev@localhost>')
+if brevo_key := os.environ.get('BREVO_API_KEY'):
+    EMAIL_BACKEND = 'anymail.backends.brevo.EmailBackend'
+    ANYMAIL = {'BREVO_API_KEY': brevo_key, 'REQUESTS_TIMEOUT': 15}
+elif DEBUG:
+    EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'
+else:
+    raise ImproperlyConfigured('Set BREVO_API_KEY so verification and reset emails can be sent.')
+
+# Passwords are stored only as salted one-way hashes, made with the first hasher.
+PASSWORD_HASHERS = [
+    'django.contrib.auth.hashers.Argon2PasswordHasher',
+    'django.contrib.auth.hashers.PBKDF2PasswordHasher',
+]
 
 AUTH_PASSWORD_VALIDATORS = [
     {'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator'},
-    {'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator'},
+    {
+        'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator',
+        'OPTIONS': {'min_length': 10},
+    },
     {'NAME': 'django.contrib.auth.password_validation.CommonPasswordValidator'},
     {'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator'},
 ]
@@ -114,5 +163,7 @@ STORAGES = {
 if not DEBUG:
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
     SECURE_SSL_REDIRECT = True
+    SECURE_REDIRECT_EXEMPT = [r'^api/health/$']  # Render checks this over plain HTTP
+    SECURE_HSTS_SECONDS = 30 * 24 * 60 * 60
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
